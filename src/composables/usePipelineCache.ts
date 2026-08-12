@@ -217,7 +217,10 @@ export class PipelineCacheManager {
     const items = Object.values(data).sort((a, b) => a.lastAccessed - b.lastAccessed)
 
     for (let i = 0; i < evictCount; i++) {
-      delete data[items[i].encryptJobId]
+      const item = items[i]
+      if (item) {
+        delete data[item.encryptJobId]
+      }
     }
 
     logger.info('LRU淘汰完成', { evicted: evictCount })

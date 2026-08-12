@@ -2,7 +2,7 @@
 import { formInfoData, useConf } from '@/composables/conf'
 import { useHelper } from '@/composables/useHelper'
 import { counter } from '@/message'
-import { CustomGreetingItem } from '@/types/formData'
+import type { CustomGreetingItem } from '@/types/formData'
 
 const conf = useConf()
 const helper = useHelper()
@@ -79,18 +79,20 @@ async function advancedGreetinSave(close: () => void) {
   try {
     for (const index in advancedGreetingValue.value) {
       const item = advancedGreetingValue.value[index]
-      if (item.type === 'image') {
-        if (item.model instanceof File) {
-          const file = item.model as File
-          const uploadedImage = await counter.setImage({
-            name: file.name,
-            type: file.type,
-            buffer: Array.from(new Uint8Array(await file.arrayBuffer())),
-          })
-          item.image = uploadedImage.key
-        }
-        advancedGreetingValue.value[index] = { ...item, model: undefined }
+      if (!item || item.type !== 'image') {
+        continue
       }
+      if (item.model instanceof File) {
+        const file = item.model
+        const uploadedImage = await counter.setImage({
+          name: file.name,
+          type: file.type,
+          buffer: Array.from(new Uint8Array(await file.arrayBuffer())),
+        })
+        item.image = uploadedImage.key
+      }
+      const { model: _model, ...savedItem } = item
+      advancedGreetingValue.value[index] = savedItem
     }
     conf.formData.customGreeting.value = JSON.parse(
       JSON.stringify(advancedGreetingValue.value),
