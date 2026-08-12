@@ -42,10 +42,11 @@
 - [x] 修改文件 `oxlint --type-aware`
 - [x] `packages/devlog-ui`: `tsc --noEmit`
 - [x] `git diff --check`
-- [ ] `bun run build:chrome` 正常退出
+- [x] `bun run build:chrome` 正常退出
 
-Chrome 构建能够生成全部关键产物，但 WXT 进程在 Windows 上未自动结束，已按 60 秒超时终止。
-该问题与本 PR 修复的 TypeScript 错误相互独立，未在本文中宣称构建命令通过。
+Chrome 构建挂起的根因是 `devlog-ui` 在 WXT 导入入口文件时创建了 Node.js
+`BroadcastChannel`，其 `MessagePort` 阻止进程退出。通道现改为浏览器运行时按需连接，
+构建入口只在 WXT `build()` 成功返回后以 0 退出，异常路径保持非零状态。
 
 ## 上游合并建议
 

@@ -37,13 +37,13 @@
 - 修改文件 `oxlint --type-aware`：通过。
 - `devlog-ui` 的 `tsc --noEmit`：通过。
 - `git diff --check`：通过。
-- Chrome 扩展关键产物可以生成。
+- `bun run build:chrome`：通过，构建进程正常退出。
 
 ## 已知限制
 
-`bun run build:chrome` 会生成 `background.js`、`boss.js`、内容脚本、设置页和
-`manifest.json`，但当前 WXT、Nuxt UI 与 Vite 8 组合在 Windows 上不会自动结束构建进程。
-因此本分支不宣称完整 Chrome 构建命令通过。
+构建挂起的根因是 `devlog-ui` 在模块导入阶段直接创建 Node.js `BroadcastChannel`，
+留下被引用的 `MessagePort`。修复后通道仅在浏览器运行时首次使用时按需连接；
+项目构建脚本在 WXT `build()` 成功返回并刷新输出流后退出，构建错误仍返回非零状态。
 
 ## 贡献边界
 
