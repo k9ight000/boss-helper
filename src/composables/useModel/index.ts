@@ -2,6 +2,7 @@ import { ref, toRaw } from 'vue'
 
 import { counter } from '@/message'
 import { logger } from '@/utils/logger'
+import { redactSensitive } from '@/utils/safeLog'
 
 import type { OpenaiLLMConf } from './openai'
 import { openai } from './openai'
@@ -33,7 +34,7 @@ const modelData = ref<ModelConf[]>([])
 export const useModel = () => {
   async function init() {
     const data = await counter.storageGet<ModelConf[]>(confModelKey, [])
-    logger.debug('ai模型数据', data)
+    logger.debug('ai模型数据', redactSensitive(data))
     modelData.value = data
   }
 

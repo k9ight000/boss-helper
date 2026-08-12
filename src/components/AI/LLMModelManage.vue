@@ -58,7 +58,29 @@ function close() {
 }
 
 function exportllm() {
-  exportJson(jsonClone(modelStore.modelData.value), 'Ai模型配置')
+  const data = jsonClone(modelStore.modelData.value)
+  const includeSecrets =
+    typeof window !== 'undefined' &&
+    window.confirm('导出文件是否包含 API Key 和自定义认证头？不包含时可安全分享给他人。')
+
+  if (!includeSecrets) {
+    for (const model of data) {
+      if (!model.data) continue
+      model.data.api_key = ''
+      if (model.data.advanced) {
+        const headers = model.data.advanced.extra_headers
+        if (headers && typeof headers === 'object') {
+          model.data.advanced.extra_headers = Object.fromEntries(
+            Object.keys(headers).map((key) => [key, '[REDACTED]']),
+          )
+        } else if (headers) {
+          model.data.advanced.extra_headers = ''
+        }
+      }
+    }
+  }
+
+  exportJson(data, includeSecrets ? 'Ai模型配置' : 'Ai模型配置-已脱敏')
 }
 
 function importllm() {

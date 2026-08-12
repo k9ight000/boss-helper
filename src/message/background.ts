@@ -4,6 +4,7 @@ import { openDB } from 'idb'
 import type { Browser } from '#imports'
 import { browser } from '#imports'
 import type { ResponseType } from '@/utils/request'
+import { redactText } from '@/utils/safeLog'
 
 export const userKey = 'local:conf-user'
 
@@ -27,19 +28,23 @@ export class BackgroundCounter {
     timeout: number
     responseType: ResponseType
   }) {
-    console.log('request', args)
     const signal = AbortSignal.timeout(args.timeout * 1000)
+    let isBossHost = false
+    try {
+      const target = new URL(args.url)
+      isBossHost = target.hostname === 'zhipin.com' || target.hostname.endsWith('.zhipin.com')
+    } catch {
+      // Keep relative URLs usable, but never attach cookies to them from the background bridge.
+    }
 
     const res = await fetch(args.url, {
       ...args.data,
       signal,
       mode: 'cors',
-      credentials: 'include',
+      credentials: isBossHost ? 'include' : 'omit',
     }).then(async (res) => {
-      console.log('request res', res)
-
       if (!res.ok || res.status >= 400) {
-        const errorText = await res.text()
+        const errorText = redactText(await res.text())
         throw new Error(`状态码: ${res.status}: ${errorText}`)
       }
 
