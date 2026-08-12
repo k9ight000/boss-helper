@@ -5,6 +5,7 @@ import { PipelineCacheManager } from '@/composables/usePipelineCache'
 import type { PipelineCacheItem, ProcessorType } from '@/types/pipelineCache'
 
 import type { HelperContext } from '../useHelper'
+import { LimitError, RateLimitError } from './deliverError'
 import { DependencyMissingError } from './handles'
 import type {
   Handler,
@@ -84,6 +85,7 @@ function meginResults(res: void | TaskResult | Array<TaskResult | void>): TaskRe
         status: mergedStatus,
         msg: [acc.msg, r.msg].filter(Boolean).join('\n') || undefined,
         isCache: acc.isCache || r.isCache,
+        deliverySuccess: acc.deliverySuccess || r.deliverySuccess,
       }
     }, res[0] ?? {})
   }
@@ -221,7 +223,7 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
 
     for (const fn of fns) {
       try {
-        res = meginResults(
+        const nextRes = meginResults(
           await fn(
             {
               helper,
@@ -232,6 +234,9 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
             data,
           ),
         )
+        if (nextRes !== undefined) {
+          res = nextRes
+        }
         if (res?.isSkip || isStop()) break
       } catch (e) {
         if (e instanceof DependencyMissingError) {
@@ -246,7 +251,7 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
               },
               data,
             )
-            res = meginResults(
+            const nextRes = meginResults(
               await fn(
                 {
                   helper,
@@ -257,6 +262,9 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
                 data,
               ),
             )
+            if (nextRes !== undefined) {
+              res = nextRes
+            }
             if (res?.isSkip || isStop()) break
             continue
           }
@@ -269,6 +277,8 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
 
   const execute = async (data: WorkflowData<T, S>, index = 0) => {
     const isStop = () => status.value === 'stop'
+    data.state.dedupe = undefined
+    data.state.ai = { ...(data.state.ai ?? {}), filteringEvaluated: false }
     helper.statistics.todayData.value.total++
     const log = logger.withContext({
       id: 'workflow-execute',
@@ -278,6 +288,7 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
     try {
       let skipPipeline = false
       let errorLog = false
+      let deliveryCounted = false
       for (const t of pipeline.value) {
         let res: void | TaskResult = undefined
         try {
@@ -290,6 +301,10 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
           if (res != null) {
             res.msg ??= t.label ?? t.id
             res.status ??= res.isSkip ? 'warn' : undefined
+            if (res.deliverySuccess && !deliveryCounted) {
+              helper.statistics.todayData.value.success++
+              deliveryCounted = true
+            }
             if (res.isSkip) {
               skipPipeline = true
               break
@@ -297,6 +312,10 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
           }
           if (isStop()) break
         } catch (e) {
+          if (e instanceof LimitError || e instanceof RateLimitError) {
+            status.value = 'stop'
+            throw e
+          }
           res = {
             isSkip: true,
             status: 'error',
@@ -326,13 +345,16 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
           status: 'success',
           msg: '投递成功',
         })
-        helper.statistics.todayData.value.success++
       } else if (!errorLog) {
         const r = helper.jobResultMaps.get(data.jobData.key)
         log.warn(`投递过滤: ${data.jobData.jobName}`, r?.msg, r?.reason)
       }
     } catch (e) {
-      status.value = 'error'
+      if (e instanceof LimitError || e instanceof RateLimitError) {
+        status.value = 'stop'
+      } else {
+        status.value = 'error'
+      }
       throw e
     }
   }
@@ -344,6 +366,11 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
     errorMessage.value = null
     status.value = 'running'
     const isStop = () => status.value === 'stop'
+    const aiFilteringEnabled = helper.conf.formData.aiFiltering.enable
+    const aiEvaluationLimit = aiFilteringEnabled
+      ? Math.min(150, Math.max(1, helper.conf.formData.deliveryLimit.value * 2))
+      : Number.POSITIVE_INFINITY
+    let aiEvaluated = 0
 
     try {
       while (status.value === 'running') {
@@ -388,6 +415,14 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
             status.value = 'stop'
             break
           }
+          if (data.state.ai?.filteringEvaluated) {
+            aiEvaluated += 1
+            if (aiEvaluated >= aiEvaluationLimit) {
+              stepMsg = `AI筛选达到本次运行上限（${aiEvaluationLimit} 个岗位），已停止继续翻页`
+              status.value = 'stop'
+              break
+            }
+          }
           await delay(helper.conf.formData.delayDeliveryInterval, isStop)
         }
         if (isStop()) break
@@ -402,7 +437,12 @@ export async function useDeliveryWorkflow<C extends HelperContext<C, T, S>, T, S
       }
     } catch (e) {
       logger.error('投递未知错误', e)
-      stepMsg = `未知错误: ${e instanceof Error ? e.message : JSON.stringify(e)}`
+      if (e instanceof LimitError || e instanceof RateLimitError) {
+        stepMsg = e.message
+        status.value = 'stop'
+      } else {
+        stepMsg = `未知错误: ${e instanceof Error ? e.message : JSON.stringify(e)}`
+      }
     } finally {
       if (!stepMsg) {
         stepMsg = '投递结束'

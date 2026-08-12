@@ -44,9 +44,26 @@ export const jobStatusList = [
 export type JobStatus = (typeof jobStatusList)[number]
 
 export interface WorkflowState {
+  ai?: {
+    filteringEvaluated?: boolean
+  }
   amap?: {
     geocode?: Awaited<ReturnType<typeof amapGeocode>>
     distance?: Awaited<ReturnType<typeof amapDistance>>
+  }
+  dedupe?: {
+    sameCompany?: {
+      key: string
+      legacyKey?: string
+      map: Map<string, number>
+      expire?: number
+    }
+    sameHr?: {
+      key: string
+      legacyKey?: string
+      map: Map<string, number>
+      expire?: number
+    }
   }
 }
 
@@ -62,6 +79,8 @@ export type TaskResult = {
   status?: JobStatus
   msg?: string
   isCache?: boolean
+  /** Marks the point at which the BOSS delivery endpoint accepted the application. */
+  deliverySuccess?: boolean
   id?: string
 }
 

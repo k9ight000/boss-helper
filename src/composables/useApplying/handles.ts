@@ -2,7 +2,7 @@ import { renderTemplate } from '@/utils/ai'
 import type { HelperContext } from '~/composables/useHelper'
 
 import { sameCompanyKey, sameHrKey } from '../../entrypoints/boss/requests'
-import type { JobStatus, TaskContext, TaskResult } from './type'
+import type { JobStatus, TaskContext, TaskResult, WorkflowData } from './type'
 import { defineTaskHandler } from './type'
 import { loadSet, parseFiltering, rangeMatch, rangeMatchFormat, saveSet } from './utils'
 
@@ -66,6 +66,24 @@ export const taskResult = {
   }),
 }
 
+export async function commitDedupe<C extends HelperContext<C, T, S>, T, S>(
+  ctx: TaskContext<C, T, S>,
+  data: WorkflowData<T, S>,
+) {
+  const dedupe = data.state.dedupe
+  if (!dedupe) return
+
+  const now = Date.now()
+  if (dedupe.sameCompany) {
+    dedupe.sameCompany.map.set(dedupe.sameCompany.key, now)
+    await saveSet(sameCompanyKey, ctx.helper.uid, dedupe.sameCompany.map, dedupe.sameCompany.expire)
+  }
+  if (dedupe.sameHr) {
+    dedupe.sameHr.map.set(dedupe.sameHr.key, now)
+    await saveSet(sameHrKey, ctx.helper.uid, dedupe.sameHr.map, dedupe.sameHr.expire)
+  }
+}
+
 export class TaskRegistry<C extends HelperContext<C, T, S>, T, S = {}> {
   SameCompanyFilter = defineTaskHandler<C, T, S>(
     '重复沟通-相同公司',
@@ -75,25 +93,20 @@ export class TaskRegistry<C extends HelperContext<C, T, S>, T, S = {}> {
       }
       const someSet = await loadSet(sameCompanyKey, ctx.helper.uid)
       return {
-        fn: async (_, { jobData: data }) => {
-          if (someSet.has(data.key)) {
+        fn: async (_, { jobData: data, state }) => {
+          const key = data.dedupe?.companyId || data.brand.name
+          state.dedupe ??= {}
+          state.dedupe.sameCompany = {
+            key,
+            legacyKey: data.key,
+            map: someSet,
+            expire: ctx.helper.conf.formData.sameCompanyFilter.expire,
+          }
+          if (someSet.has(key) || (data.key !== key && someSet.has(data.key))) {
             ctx.helper.statistics.todayData.value.repeat++
             return taskResult.skip('相同公司已投递')
           }
         },
-        after: [
-          async (ctx, { jobData: data }) => {
-            someSet.set(data.key, Date.now())
-            if (ctx.index % 3 === 0) {
-              await saveSet(
-                sameCompanyKey,
-                ctx.helper.uid,
-                someSet,
-                ctx.helper.conf.formData.sameCompanyFilter.expire,
-              )
-            }
-          },
-        ],
         onEnd: async (ctx) => {
           await saveSet(
             sameCompanyKey,
@@ -115,25 +128,20 @@ export class TaskRegistry<C extends HelperContext<C, T, S>, T, S = {}> {
       }
       const someSet = await loadSet(sameHrKey, ctx.helper.uid)
       return {
-        fn: async (_, { jobData: data }) => {
-          if (data.key != null && someSet.has(data.key)) {
+        fn: async (_, { jobData: data, state }) => {
+          const key = data.dedupe?.hrId || data.boss.name
+          state.dedupe ??= {}
+          state.dedupe.sameHr = {
+            key,
+            legacyKey: data.key,
+            map: someSet,
+            expire: ctx.helper.conf.formData.sameHrFilter.expire,
+          }
+          if (someSet.has(key) || (data.key !== key && someSet.has(data.key))) {
             ctx.helper.statistics.todayData.value.repeat++
             return taskResult.skip('相同hr已投递')
           }
         },
-        after: [
-          async (ctx, { jobData: data }) => {
-            someSet.set(data.key, Date.now())
-            if (ctx.index % 3 === 0) {
-              await saveSet(
-                sameHrKey,
-                ctx.helper.uid,
-                someSet,
-                ctx.helper.conf.formData.sameHrFilter.expire,
-              )
-            }
-          },
-        ],
         onEnd: async (ctx) => {
           await saveSet(
             sameHrKey,
@@ -335,6 +343,8 @@ export class TaskRegistry<C extends HelperContext<C, T, S>, T, S = {}> {
         throw new HelperConfigError('aiFiltering.model', 'AI筛选模型未配置')
       }
       return async (ctx, data) => {
+        data.state.ai ??= {}
+        data.state.ai.filteringEvaluated = true
         const content = await ctx.helper.chatModel.chat('filtering', data).then((r) => r.text)
         const { message, rating } = parseFiltering(content)
         if (rating < (ctx.helper.conf.formData.aiFiltering.score ?? 10)) {
@@ -377,7 +387,10 @@ export class TaskRegistry<C extends HelperContext<C, T, S>, T, S = {}> {
   customGreeting = defineTaskHandler<C, T, S>(
     '打招呼',
     (ctx) => {
-      if (!ctx.helper.conf.formData.customGreeting.enable) {
+      if (
+        !ctx.helper.conf.formData.customGreeting.enable ||
+        ctx.helper.conf.formData.aiGreeting.enable
+      ) {
         return
       }
       return async (ctx, data) => {

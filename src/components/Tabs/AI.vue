@@ -16,6 +16,9 @@ const aiBox = ref<'aiGreeting' | 'aiFiltering' | 'aiReply' | 'record'>('aiGreeti
 
 function change(v: Partial<FormDataAi>) {
   v.enable = !v.enable
+  if (v === conf.formData.aiGreeting && v.enable) {
+    conf.formData.customGreeting.enable = false
+  }
   conf.confSaving()
 }
 </script>

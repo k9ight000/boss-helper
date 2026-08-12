@@ -9,6 +9,7 @@ import {
 } from '@/composables/useApplying/deliverError'
 import { calculateFileMD5 } from '@/utils/file'
 import { logger } from '@/utils/logger'
+import { redactSensitive } from '@/utils/safeLog'
 
 import type { BossZpBossData, BossZpDetailData } from './types'
 
@@ -16,6 +17,20 @@ import type { BossZpBossData, BossZpDetailData } from './types'
 const toast = useToast()
 export const sameCompanyKey = 'local:sameCompany'
 export const sameHrKey = 'local:sameHr'
+
+type PublishRequestParams = Record<string, unknown>
+
+type PublishRequestOptions = {
+  /** Number of times a 120-limit confirmation may be attempted. Safe by default. */
+  limitConfirmRetries?: number
+}
+
+const DEFAULT_LIMIT_CONFIRM_RETRIES = 0
+
+function normalizeLimitConfirmRetries(value: number | undefined): number {
+  if (!Number.isFinite(value)) return DEFAULT_LIMIT_CONFIRM_RETRIES
+  return Math.max(0, Math.floor(value!))
+}
 
 export async function getJobDetail(params: { securityId: string; lid: string }): Promise<{
   code: number
@@ -45,8 +60,11 @@ export async function sendPublishReq(
   data: { securityId: string; encryptJobId: string },
   errorMsg?: string,
   retries = 3,
-  _params = {},
+  _params: PublishRequestParams = {},
+  options: PublishRequestOptions = {},
 ) {
+  const limitConfirmRetries = normalizeLimitConfirmRetries(options.limitConfirmRetries)
+
   if (retries === 0) {
     throw new PublishError(errorMsg ?? '重试多次失败')
   }
@@ -71,28 +89,52 @@ export async function sendPublishReq(
       headers: { Zp_token: token },
     }).then((r) => r.json())
 
-    res.code !== 0 && logger.error(`投递失败`, res)
+    res.code !== 0 && logger.error(`投递失败`, redactSensitive(res))
 
     if (res.code === 1) {
       const content = String(
         res?.zpData?.bizData?.chatRemindDialog?.content || res.message || '未知错误',
       )
-      // 命中限额弹窗 → 立刻发送确认请求
+      // 120 是软上限提示。默认安全停止，避免确认请求和投递请求无限递归。
       if (content.includes('您今天已与120位BOSS沟通')) {
+        if (limitConfirmRetries <= 0) {
+          throw new LimitError(content)
+        }
+
+        const ba = res?.zpData?.bizData?.chatRemindDialog?.ba
+        if (ba == null) {
+          throw new LimitError(`${content}；缺少限额确认参数`)
+        }
+
         try {
-          const url = new URL('https://www.zhipin.com/wapi/zpCommon/actionLog/geek/chatremind.json')
-          url.searchParams.set('ba', res.zpData.bizData.chatRemindDialog.ba)
-          url.searchParams.set('action', 'addf-limit-popup-c')
-          await fetch(url, {
+          const confirmUrl = new URL(
+            'https://www.zhipin.com/wapi/zpCommon/actionLog/geek/chatremind.json',
+          )
+          confirmUrl.searchParams.set('ba', String(ba))
+          confirmUrl.searchParams.set('action', 'addf-limit-popup-c')
+          const confirmRes = await fetch(confirmUrl, {
             method: 'POST',
             headers: { Zp_token: token },
           })
-
-          return sendPublishReq(data, undefined, retries, { cid: 1 })
+          if (!confirmRes.ok) {
+            throw new Error(`HTTP ${confirmRes.status}`)
+          }
         } catch (e) {
           logger.error('尝试确认投递限制失败', e)
-          throw new PublishError(`投递限制确认失败]${content}`)
+          throw new LimitError(`投递限制确认失败: ${content}`)
         }
+
+        // Keep the confirmation retry bounded and outside the confirmation
+        // request's catch block so typed limit/rate-limit errors propagate.
+        return sendPublishReq(
+          data,
+          undefined,
+          retries,
+          { cid: 1 },
+          {
+            limitConfirmRetries: limitConfirmRetries - 1,
+          },
+        )
       } else if (content.includes('您今天已与150位BOSS沟通')) {
         throw new LimitError(content)
       } else if (content.includes('操作过于频繁')) {
@@ -108,7 +150,7 @@ export async function sendPublishReq(
     if (e instanceof BossHelperError) {
       throw e
     }
-    return sendPublishReq(data, e?.message as string, retries - 1)
+    return sendPublishReq(data, e?.message as string, retries - 1, _params, options)
   }
 }
 

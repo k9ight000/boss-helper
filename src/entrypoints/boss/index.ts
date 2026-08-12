@@ -13,6 +13,7 @@ import { counter, initCounter } from '@/message'
 import type { FormDataInput } from '@/types/formData'
 import elmGetter from '@/utils/elmGetter'
 import { logger } from '@/utils/logger'
+import { summarizeMessages } from '@/utils/safeLog'
 
 import { GeekChatClientManager } from './chat'
 import type { BoosJobData } from './delivery'
@@ -67,6 +68,10 @@ function convertBossZpJobItemToJobData(item: BossZpJobItemData): JobData {
 
   return {
     key,
+    dedupe: {
+      companyId: item.encryptBrandId || item.brandName,
+      hrId: item.encryptBossId || item.bossName,
+    },
     link: `https://www.zhipin.com/job_detail/${item.encryptJobId}.html`,
     jobName: item.jobName,
     positionName: item.jobName,
@@ -135,7 +140,7 @@ export class BossHelperCtx extends HelperContext<BossHelperCtx, BoosJobData, {}>
   _page = ref({ page: 1, pageSize: 15 })
   _pageHasMore = ref(true)
   _jobDetail = ref<BossZpDetailData>()
-  _pageChange = (_v: number) => {
+  _pageChange = (_v: number): void | Promise<void> => {
     throw new Error('pageChange is undefined')
   }
   _clickJobCardAction = (_: BossZpJobItemData) => {}
@@ -145,6 +150,7 @@ export class BossHelperCtx extends HelperContext<BossHelperCtx, BoosJobData, {}>
   rootVue: any = null
   jobMaps: Map<string, WorkflowData<BoosJobData, {}>>
   jobList: Ref<JobData[]>
+  private startPromise: Promise<void> | null = null
 
   constructor() {
     const jobList = ref<JobData[]>([])
@@ -188,10 +194,13 @@ export class BossHelperCtx extends HelperContext<BossHelperCtx, BoosJobData, {}>
 
   async loadMoreJob(delay: Promise<any>): Promise<boolean> {
     try {
+      if (!this._pageHasMore.value) {
+        return false
+      }
       const oldLen = this._jobList.value.length
       const oldFirstJobId = this._jobList.value[0]?.encryptJobId ?? ''
 
-      this._pageChange(this._page.value.page + 1)
+      await this._pageChange(this._page.value.page + 1)
       await delay
       const currentFirstJobId = this._jobList.value[0]?.encryptJobId ?? ''
       if (
@@ -211,14 +220,34 @@ export class BossHelperCtx extends HelperContext<BossHelperCtx, BoosJobData, {}>
   }
 
   async start() {
-    if (!this.workflow) {
-      this.workflow = await bossWorkflow(this)
+    if (this.startPromise) {
+      return this.startPromise
     }
-    await this.workflow.executeAll(this._jobDataMap)
+
+    const run = (async () => {
+      if (!this.workflow) {
+        this.workflow = await bossWorkflow(this)
+      }
+      if (this.workflow.status.value === 'running') {
+        return
+      }
+      await this.workflow.executeAll(this._jobDataMap)
+    })()
+    this.startPromise = run
+    try {
+      await run
+    } finally {
+      if (this.startPromise === run) {
+        this.startPromise = null
+      }
+    }
   }
 
   async sendMessage(data: WorkflowData<BoosJobData, {}>, msgs: FormDataInput['value']) {
-    logger.debug('发送消息', { jobKey: data.jobData.key, msg: msgs })
+    logger.debug('发送消息', {
+      jobKey: data.jobData.key,
+      messages: summarizeMessages(typeof msgs === 'string' ? [{ type: 'text' }] : msgs),
+    })
 
     const stanza = {
       uid: Number(data.rawData.boss.data.bossId),
@@ -472,7 +501,7 @@ export class BossHelperCtx extends HelperContext<BossHelperCtx, BoosJobData, {}>
                     key: 'delayDeliveryStarts',
                     fieldProps: {
                       label: '投递开始',
-                      'data-help': '点击投递按钮会等待一段时间,默认值10s',
+                      'data-help': '点击投递按钮会等待一段时间，默认值3s',
                     },
                     inputNumberProps: {
                       min: 1,
@@ -484,7 +513,7 @@ export class BossHelperCtx extends HelperContext<BossHelperCtx, BoosJobData, {}>
                     key: 'delayDeliveryInterval',
                     fieldProps: {
                       label: '投递间隔',
-                      'data-help': '每个投递的间隔,太快易风控,默认值2s',
+                      'data-help': '每个投递的间隔，太快易触发风控，默认值5s',
                     },
                     inputNumberProps: {
                       min: 1,
@@ -496,7 +525,7 @@ export class BossHelperCtx extends HelperContext<BossHelperCtx, BoosJobData, {}>
                     key: 'delayDeliveryPageNext',
                     fieldProps: {
                       label: '投递翻页',
-                      'data-help': '投递完下一页之后等待的间隔,太快易风控,默认值60s',
+                      'data-help': '投递完下一页之后等待的间隔，太快易触发风控，默认值60s',
                     },
                     inputNumberProps: {
                       min: 1,
@@ -513,7 +542,7 @@ export class BossHelperCtx extends HelperContext<BossHelperCtx, BoosJobData, {}>
                     inputNumberProps: {
                       min: 1,
                       max: 99999,
-                      disable: true,
+                      disabled: true,
                     },
                   },
                 ],
@@ -562,6 +591,7 @@ export class BossHelperCtx extends HelperContext<BossHelperCtx, BoosJobData, {}>
       ...targetJob.boss,
       isOnline: detail.bossInfo.bossOnline,
       isCertificated: detail.bossInfo.certificated,
+      isFriend: detail.relationInfo?.beFriend ?? targetJob.boss.isFriend,
     }
 
     targetJob.brand = {

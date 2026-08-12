@@ -52,7 +52,7 @@ const formDataKey = () => {
 watchThrottled(
   formData,
   (v) => {
-    logger.debug('formData改变', toRaw(v))
+    logger.debug('formData改变', { keys: Object.keys(toRaw(v)) })
   },
   { throttle: 2000 },
 )
@@ -242,7 +242,10 @@ export const useConf = () => {
         'goldHunterFilter',
         'notification',
         'useCache',
-        'delay',
+        'delayDeliveryStarts',
+        'delayDeliveryInterval',
+        'delayDeliveryPageNext',
+        'delayMessageSending',
       ].reduce(
         (result, key) => {
           result[key] = defaultFormData[key as keyof FormData]

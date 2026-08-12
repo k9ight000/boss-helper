@@ -1,5 +1,4 @@
 import { createOpenAI } from '@ai-sdk/openai'
-import type { LanguageModelV3 } from '@ai-sdk/provider'
 
 import { desc, other } from './common'
 import type { LLMConf, LLMInfo } from './type'
@@ -25,8 +24,8 @@ export type OpenaiLLMConf = LLMConf<
       tool_choice?: string
       tools?: Array<Record<string, any>>
 
-      extra_headers?: Record<string, string>
-      extra_body?: object
+      extra_headers?: Record<string, string> | string
+      extra_body?: Record<string, unknown> | string
     }
   }
 >
@@ -59,7 +58,14 @@ const info: LLMInfo<OpenaiLLMConf> = {
     },
     required: true,
   },
-  api_key: { type: 'input', required: true },
+  api_key: {
+    type: 'input',
+    required: true,
+    config: {
+      type: 'password',
+      autocomplete: 'off',
+    },
+  },
   model: {
     config: {
       placeholder: 'gpt-4o-mini',
@@ -176,17 +182,61 @@ const info: LLMInfo<OpenaiLLMConf> = {
   },
 }
 
-const createModel: (conf: OpenaiLLMConf) => LanguageModelV3 = (conf: OpenaiLLMConf) => {
+function parseJsonObject(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return undefined
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  return value as Record<string, unknown>
+}
+
+function parseHeaders(value: unknown): Record<string, string> | undefined {
+  const object = parseJsonObject(value)
+  if (!object) return undefined
+  return Object.fromEntries(Object.entries(object).map(([key, item]) => [key, String(item)]))
+}
+
+function withExtraBody(extraBody: unknown): typeof globalThis.fetch | undefined {
+  const parsed = parseJsonObject(extraBody)
+  if (!parsed) return undefined
+
+  return async (input, init) => {
+    if (typeof init?.body !== 'string') {
+      return globalThis.fetch(input, init)
+    }
+    try {
+      const body = JSON.parse(init.body)
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return globalThis.fetch(input, init)
+      }
+      return globalThis.fetch(input, {
+        ...init,
+        body: JSON.stringify({ ...body, ...parsed }),
+      })
+    } catch {
+      return globalThis.fetch(input, init)
+    }
+  }
+}
+
+const createModel = (conf: OpenaiLLMConf) => {
+  const advanced = conf.advanced ?? {}
+  const model = conf.model || 'gpt-4o'
   const openai = createOpenAI({
     baseURL: conf.base_url,
     apiKey: conf.api_key,
-    headers: conf.advanced.extra_headers,
+    headers: parseHeaders(advanced.extra_headers),
+    fetch: withExtraBody(advanced.extra_body),
     // fetch: counter.fetch,
   })
   if (conf.responses) {
-    return openai.responses(conf.model)
+    return openai.responses(model)
   }
-  return openai.chat(conf.model)
+  return openai.chat(model)
 }
 
 export const openai = {

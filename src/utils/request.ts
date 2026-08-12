@@ -1,6 +1,7 @@
 import { counter } from '@/message'
 
 import { loader } from '.'
+import { redactText } from './safeLog'
 
 export class RequestError extends Error {
   constructor(message: string) {
@@ -147,7 +148,9 @@ export async function request<TContext, TResponseType extends ResponseType = 'js
           if (!response.ok || response.status >= 400) {
             const errorText = await response.text()
             reject(
-              new RequestError(`状态码: ${response.status}: ${errorText} | ${response.statusText}`),
+              new RequestError(
+                `状态码: ${response.status}: ${redactText(errorText)} | ${response.statusText}`,
+              ),
             )
             return
           }

@@ -1,4 +1,4 @@
-import { TaskRegistry, taskResult } from '@/composables/useApplying/handles'
+import { TaskRegistry, commitDedupe, taskResult } from '@/composables/useApplying/handles'
 import { defineTaskHandler, defineTaskWorkflow } from '@/composables/useApplying/type'
 
 import type { BossHelperCtx } from '.'
@@ -72,16 +72,24 @@ export const bossWorkflow = defineTaskWorkflow<BossHelperCtx, BoosJobData>(
   tasks.amap({ deps: ['岗位详情获取'] }), // 高德地图
   tasks.aiFiltering({ deps: ['岗位详情获取'] }), // AI过滤
 
-  defineTaskHandler('岗位投递', () => async (_, { rawData }) => {
-    await sendPublishReq({
-      securityId: rawData.jobitem.securityId,
-      encryptJobId: rawData.jobitem.encryptJobId,
-    })
-    return {
-      status: 'success',
-      msg: '投递成功',
-    }
-  }), // 投递
+  defineTaskHandler(
+    '岗位投递',
+    () =>
+      async (_, { rawData }) => {
+        await sendPublishReq({
+          securityId: rawData.jobitem.securityId,
+          encryptJobId: rawData.jobitem.encryptJobId,
+        })
+        return {
+          status: 'success',
+          msg: '投递成功',
+          deliverySuccess: true,
+        }
+      },
+    {
+      after: [async (ctx, data) => commitDedupe(ctx, data)],
+    },
+  ), // 投递
 
   defineTaskHandler('Boss信息获取', () => async (ctx, { rawData }) => {
     // await sendPublishReq({

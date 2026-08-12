@@ -13,7 +13,7 @@ export const other: LLMInfo<other>['other'] = {
       value: 18000,
       type: 'input',
       format: 'number',
-      desc: 'GPT请求的超时时间,超时后不会进行重试将跳过岗位,默认18000s / 30分钟',
+      desc: 'GPT请求的超时时间，单位为毫秒，超时后跳过岗位，默认18000ms（18秒）',
     },
     // background: {
     //   value: false,

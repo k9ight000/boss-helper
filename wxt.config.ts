@@ -3,6 +3,7 @@ import { resolve } from 'path'
 import ui from '@nuxt/ui/vite'
 import vueJsx from '@vitejs/plugin-vue-jsx'
 import tailwindShadowDOM from 'vite-plugin-tailwind-shadowdom'
+import * as vueCompiler from 'vue/compiler-sfc'
 import { defineConfig } from 'wxt'
 
 import { version } from './package.json'
@@ -13,6 +14,11 @@ export default defineConfig({
   srcDir: 'src',
   outDirTemplate: '{{browser}}-mv{{manifestVersion}}',
   modules: ['@wxt-dev/module-vue'],
+  vue: {
+    vite: {
+      compiler: vueCompiler,
+    },
+  },
   // imports: false,
 
   vite: () => ({
@@ -32,6 +38,9 @@ export default defineConfig({
         '@nuxt/ui',
         '@nuxt/icon',
       ],
+    },
+    server: {
+      perEnvironmentStartEndDuringDev: true,
     },
     plugins: [
       vueJsx(),

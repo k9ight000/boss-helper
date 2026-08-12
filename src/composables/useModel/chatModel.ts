@@ -1,5 +1,3 @@
-import type { OpenAIProvider } from '@ai-sdk/openai'
-import { createOpenAI } from '@ai-sdk/openai'
 import type { ChatMessageProps } from '@nuxt/ui'
 import type { ChatState, ChatStatus, ModelMessage, UIMessage } from 'ai'
 import {
@@ -7,6 +5,7 @@ import {
   Output,
   ToolLoopAgent,
   createIdGenerator,
+  isStepCount,
   isReasoningUIPart,
   isTextUIPart,
 } from 'ai'
@@ -14,10 +13,12 @@ import type { ShallowReactive } from 'vue'
 
 import type { FormDataAi } from '@/types/formData'
 import { renderTemplate } from '@/utils/ai'
+import { redactSensitive, summarizeMessages } from '@/utils/safeLog'
 
 import type { ModelConf } from '.'
 import type { WorkflowData } from '../useApplying/type'
 import type { HelperContext } from '../useHelper'
+import { openai } from './openai'
 
 const role = ['system', 'user', 'assistant', 'boss', 'jd', 'filtering', 'greetings'] as const
 type MessageRole = (typeof role)[number]
@@ -84,7 +85,6 @@ export class ChatModel {
 
   jobs = ref<string[]>([])
 
-  providers: Map<string, OpenAIProvider> = new Map()
   agents: Map<MessageRole, [ToolLoopAgent, ModelConf, FormDataAi]> = new Map()
   generateId: { [key in MessageRole]: () => string }
 
@@ -106,25 +106,21 @@ export class ChatModel {
     name: MessageRole,
     opt?: {
       json?: boolean
+      maxOutputTokens?: number
     },
   ): boolean {
     const conf = this.ctx.models.modelData.value.find((m) => m.key === model.model)
     if (!conf || !model.model) {
       return false
     }
-    let provider = this.providers.get(model.model)
-    if (!provider) {
-      provider = createOpenAI({
-        baseURL: conf.data?.base_url,
-        apiKey: conf.data?.api_key,
-      })
-    }
-    this.providers.set(model.model, provider)
+    if (!conf.data) return false
 
     const agent = new ToolLoopAgent({
-      model: provider.chat(conf.data?.model || 'gpt-4o'),
+      model: openai.createModel(conf.data),
       output: opt?.json ? Output.json() : Output.text(),
       allowSystemInMessages: true,
+      maxOutputTokens: Math.min(2048, Math.max(64, opt?.maxOutputTokens ?? 384)),
+      stopWhen: isStepCount(1),
     })
     this.agents.set(name, [agent, conf, model])
     return true
@@ -231,11 +227,11 @@ ${data.jobData.jobDescription}`,
     const stream = await agent.stream({
       timeout,
       messages,
-      onStart: (m) => {
-        logger.debug('Chat start', m, stream)
+      onStart: () => {
+        logger.debug('Chat start', { role: agentName, messages: summarizeMessages(messages) })
       },
-      onStepStart: (m) => {
-        logger.debug('Chat onStepStart', m)
+      onStepStart: () => {
+        logger.debug('Chat onStepStart', { role: agentName })
       },
       onStepEnd: (message) => {
         if (index > 0) {
@@ -250,8 +246,8 @@ ${data.jobData.jobDescription}`,
         }
         state.status = 'ready'
       },
-      onEnd: (m) => {
-        logger.debug('Chat ended', m)
+      onEnd: () => {
+        logger.debug('Chat ended', { role: agentName })
       },
     })
 
@@ -269,7 +265,7 @@ ${data.jobData.jobDescription}`,
             }
             return err.message
           }
-          logger.error('Unknown error during chat streaming', err)
+          logger.error('Unknown error during chat streaming', redactSensitive(err))
           return `Unknown error: ${err instanceof Error ? err.message : String(err)}`
         },
       })) {
@@ -307,7 +303,7 @@ ${data.jobData.jobDescription}`,
           }
 
           case 'abort': {
-            logger.error('Chat abort', chunk.reason)
+            logger.error('Chat abort', redactSensitive(chunk.reason))
             break
           }
         }
@@ -321,7 +317,7 @@ ${data.jobData.jobDescription}`,
     } catch (e) {
       state.status = 'error'
       state.error = e as Error
-      logger.error('Error during chat streaming', e)
+      logger.error('Error during chat streaming', redactSensitive(e))
     }
 
     if (state.error) {

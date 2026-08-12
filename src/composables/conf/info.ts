@@ -87,7 +87,8 @@ export const formInfoData: Record<string, any> = {
   },
   aiFiltering: {
     label: 'AI过滤',
-    'data-help': '根据工作内容让gpt分析过滤，真是太稳健了，不放过任何一个垃圾',
+    'data-help':
+      '根据工作内容让 AI 分析过滤；每次运行最多评估投递上限的 2 倍岗位（最高 150 个），避免无休止翻页和额外费用。',
   },
   aiReply: {
     label: 'AI回复',

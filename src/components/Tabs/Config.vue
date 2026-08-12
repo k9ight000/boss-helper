@@ -76,11 +76,11 @@ const configItems = helper.getConfigItems()
           <UFormField v-if="conf.configLevel.intermediate" label="投递数量">
             <UInputNumber
               label="投递数量"
-              data-help="达到上限后会自动暂停，默认100次, 当前boss上限为150"
+              data-help="达到成功投递上限后会自动暂停，默认120次，当前 BOSS 上限为150"
               v-model="conf.formData.deliveryLimit.value"
               :min="1"
-              :max="155"
-              :step="10"
+              :max="150"
+              :step="1"
             />
           </UFormField>
         </div>

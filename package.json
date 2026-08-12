@@ -62,7 +62,7 @@
     "protobufjs": "^8.7.2",
     "sass": "^1.99.0",
     "ts-proto": "^2.12.0",
-    "typescript": "^7.0.2",
+    "typescript": "5.9.3",
     "uid": "^2.0.2",
     "vite-plugin-tailwind-shadowdom": "^1.1.1",
     "vue-tsc": "^3.3.9",

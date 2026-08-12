@@ -17,6 +17,10 @@ export type JobBaseData = {
 }
 
 export type JobData = JobBaseData & {
+  dedupe?: {
+    companyId?: string
+    hrId?: string
+  }
   /** 工作经验要求，例如：'3-5年' */
   experienceName: string
   /** 学历要求，例如：'本科' */

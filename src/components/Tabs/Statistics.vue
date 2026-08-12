@@ -12,6 +12,15 @@ const { todayData, statisticsData } = helper.statistics
 // const { next, page } = usePager()
 const conf = useConf()
 const statisticCycle = ref(1)
+const confirmOpen = ref(false)
+const previewOpen = ref(false)
+const starting = ref(false)
+const previewJobs = computed(() => helper.jobList.value.slice(0, 20))
+
+function ratioPercent(value: number, total: number): number {
+  if (total <= 0) return 0
+  return Math.min(100, Math.max(0, (value / total) * 100))
+}
 
 const statisticCycleData = [
   {
@@ -54,6 +63,24 @@ const cycle = computed(() => {
 onMounted(() => {
   void helper.statistics.updateStatistics()
 })
+
+async function handleStart() {
+  if (helper.workflow?.status.value === 'stop') {
+    await helper.start()
+    return
+  }
+  confirmOpen.value = true
+}
+
+async function confirmStart() {
+  starting.value = true
+  try {
+    confirmOpen.value = false
+    await helper.start()
+  } finally {
+    starting.value = false
+  }
+}
 </script>
 
 <template>
@@ -74,21 +101,21 @@ onMounted(() => {
       <div data-help="统计当天岗位过滤的比例,被过滤/总数">
         <div class="text-sm text-gray-500">过滤比例：</div>
         <div class="text-2xl font-semibold">
-          {{ (((todayData.total - todayData.success) / todayData.total) * 100).toFixed(0) }}
+          {{ ratioPercent(todayData.total - todayData.success, todayData.total).toFixed(0) }}
           <span class="text-sm text-gray-400">%</span>
         </div>
       </div>
       <div data-help="统计当天刷到了多少处理过的岗位,重复/总数">
         <div class="text-sm text-gray-500">重复比例：</div>
         <div class="text-2xl font-semibold">
-          {{ ((todayData.repeat / todayData.total) * 100).toFixed(0) }}
+          {{ ratioPercent(todayData.repeat, todayData.total).toFixed(0) }}
           <span class="text-sm text-gray-400">%</span>
         </div>
       </div>
       <div data-help="统计当天岗位中的活跃情况,不活跃/总数">
         <div class="text-sm text-gray-500">活跃比例：</div>
         <div class="text-2xl font-semibold">
-          {{ ((todayData.activityFilter / todayData.total) * 100).toFixed(0) }}
+          {{ ratioPercent(todayData.activityFilter, todayData.total).toFixed(0) }}
           <span class="text-sm text-gray-400">%</span>
         </div>
       </div>
@@ -120,10 +147,20 @@ onMounted(() => {
     <div class="flex flex-row gap-2 items-center justify-center">
       <UFieldGroup>
         <UButton
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-list-checks"
+          :disabled="helper.workflowRunning.value || starting"
+          @click="previewOpen = true"
+        >
+          预览岗位
+        </UButton>
+        <UButton
           color="primary"
           data-help="点击开始就会开始投递"
           :loading="helper.workflow?.status.value === 'running'"
-          @click="helper.start()"
+          :disabled="starting"
+          @click="handleStart"
         >
           {{ helper.workflow?.status.value === 'stop' ? '继续' : '开始' }}
         </UButton>
@@ -147,9 +184,62 @@ onMounted(() => {
       <UProgress
         data-help="我会统计当天脚本投递的数量,该记录并不准确"
         class="flex-1"
-        :model-value="(todayData.success / conf.formData.deliveryLimit.value) * 100"
+        :model-value="ratioPercent(todayData.success, conf.formData.deliveryLimit.value)"
       />
     </div>
+    <UModal v-model:open="previewOpen" title="当前岗位预览">
+      <template #body>
+        <div class="space-y-3">
+          <UAlert
+            color="info"
+            variant="subtle"
+            title="仅展示页面已经加载的岗位"
+            description="预览不会执行筛选、AI、网络请求、投递或发送消息。"
+          />
+          <div class="text-sm text-gray-500">
+            已加载 {{ helper.jobList.value.length }} 个岗位，当前成功投递 {{ todayData.success }} /
+            {{ conf.formData.deliveryLimit.value }}。下方最多展示前 20 个。
+          </div>
+          <div v-if="previewJobs.length" class="max-h-96 divide-y divide-default overflow-y-auto">
+            <div v-for="job in previewJobs" :key="job.key" class="grid gap-1 py-2 sm:grid-cols-2">
+              <div class="min-w-0">
+                <div class="truncate text-sm font-medium">{{ job.jobName }}</div>
+                <div class="truncate text-xs text-gray-500">{{ job.brand.name }}</div>
+              </div>
+              <div class="min-w-0 text-xs text-gray-500 sm:text-right">
+                <div class="truncate">{{ job.boss.name }} · {{ job.boss.title }}</div>
+                <div class="truncate">{{ job.salary || '薪资面议' }}</div>
+              </div>
+            </div>
+          </div>
+          <div v-else class="py-6 text-center text-sm text-gray-500">当前页面还没有加载到岗位</div>
+        </div>
+      </template>
+      <template #footer>
+        <UButton color="neutral" variant="outline" @click="previewOpen = false">关闭</UButton>
+      </template>
+    </UModal>
+    <UModal v-model:open="confirmOpen" title="确认开始真实投递">
+      <template #body>
+        <div class="space-y-2">
+          <div class="text-base font-semibold">确认开始真实投递？</div>
+          <div class="text-sm text-gray-500">
+            当前成功投递 {{ todayData.success }} / {{ conf.formData.deliveryLimit.value }}，
+            页面待处理职位 {{ helper.jobList.value.length }} 个。
+          </div>
+          <UAlert
+            color="warning"
+            variant="subtle"
+            title="确认后会发送真实投递请求"
+            description="请确认筛选条件、简历和延迟配置无误；投递开始后可随时暂停。"
+          />
+        </div>
+      </template>
+      <template #footer>
+        <UButton color="neutral" variant="outline" @click="confirmOpen = false">取消</UButton>
+        <UButton color="primary" :loading="starting" @click="confirmStart">确认开始</UButton>
+      </template>
+    </UModal>
   </div>
 </template>
 

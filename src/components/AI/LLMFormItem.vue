@@ -5,6 +5,7 @@ import UInputNumber from '@nuxt/ui/components/InputNumber.vue'
 import USelectMenu from '@nuxt/ui/components/SelectMenu.vue'
 import USlider from '@nuxt/ui/components/Slider.vue'
 import USwitch from '@nuxt/ui/components/Switch.vue'
+import { ref, watch } from 'vue'
 
 import type { LLMInfoValM, LLMInfoValF } from '@/composables/useModel/type'
 
@@ -20,6 +21,60 @@ const fromVal = defineModel<any>({
 
 const LLMFormRef = inject<Ref<HTMLDivElement>>('LLMFormRef')
 const isSetVal = ref(fromVal.value !== undefined)
+const jsonText = ref('')
+const jsonError = ref('')
+
+function formatJson(value: unknown): string {
+  if (value === undefined || value === null || value === '') return ''
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value)
+      if (parsed && typeof parsed === 'object') value = parsed
+    } catch {
+      return String(value)
+    }
+  }
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value)
+  } catch {
+    return String(value)
+  }
+}
+
+const isJsonField = computed(
+  () => 'type' in props.info && props.info.type === 'input' && props.info.format === 'json',
+)
+
+watch(
+  () => fromVal.value,
+  (value) => {
+    if (isJsonField.value) {
+      jsonText.value = formatJson(value)
+      jsonError.value = ''
+    }
+  },
+  { immediate: true, deep: true },
+)
+
+function updateJson(value: string | number | null) {
+  const text = value == null ? '' : String(value)
+  jsonText.value = text
+  if (!text.trim()) {
+    jsonError.value = ''
+    fromVal.value = undefined
+    return
+  }
+  try {
+    const parsed = JSON.parse(text)
+    if (parsed === null || typeof parsed !== 'object') {
+      throw new Error('JSON必须是对象或数组')
+    }
+    fromVal.value = parsed
+    jsonError.value = ''
+  } catch (error) {
+    jsonError.value = error instanceof Error ? error.message : 'JSON格式错误'
+  }
+}
 </script>
 
 <template>
@@ -46,6 +101,7 @@ const isSetVal = ref(fromVal.value !== undefined)
   <UFormField
     v-else
     :required="info.required"
+    :error="jsonError || undefined"
     class="w-full"
     :ui="{ container: 'flex flex-row gap-2 flex-1 *:w-full max-w-3/5' }"
   >
@@ -63,7 +119,7 @@ const isSetVal = ref(fromVal.value !== undefined)
           if (!x) fromVal = undefined
         }
       "
-      :disable="info.config?.disabled"
+      :disabled="info.config?.disabled"
     />
     <template v-if="info.required || isSetVal">
       <UInputNumber
@@ -84,6 +140,14 @@ const isSetVal = ref(fromVal.value !== undefined)
         "
       >
       </UInputMenu>
+      <UTextarea
+        v-else-if="info.type === 'input' && info.format === 'json'"
+        :model-value="jsonText"
+        :color="jsonError ? 'error' : undefined"
+        :rows="4"
+        autoresize
+        @update:model-value="updateJson"
+      />
       <UInput v-else-if="info.type === 'input'" v-model="fromVal" v-bind="info.config"></UInput>
       <USelectMenu
         v-else-if="info.type === 'select'"

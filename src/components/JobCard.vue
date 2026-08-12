@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 
-import { JobStatus } from '@/composables/useApplying/type'
-import { JobData, useHelper } from '@/composables/useHelper'
+import type { JobStatus } from '@/composables/useApplying/type'
+import { useHelper } from '@/composables/useHelper'
+import type { JobData } from '@/composables/useHelper'
 
 const helper = useHelper()
 

@@ -8,7 +8,8 @@ import { h, reactive, ref } from 'vue'
 import JobCard from '@/components/JobCard.vue'
 import { formInfoData, defaultFormData, useConf } from '@/composables/conf'
 import { parseFiltering } from '@/composables/useApplying/utils'
-import { JobData, useHelper } from '@/composables/useHelper'
+import { useHelper } from '@/composables/useHelper'
+import type { JobData } from '@/composables/useHelper'
 import { useModel } from '@/composables/useModel'
 import type { Prompt } from '@/types/formData'
 import { logger } from '@/utils/logger'
@@ -216,7 +217,8 @@ async function testJob() {
           const { message } = parseFiltering(content[0])
           content[0] = message ?? content[0]
         }
-        testDataContent[item.key].push({
+        const contentList = (testDataContent[item.key] ??= [])
+        contentList.push({
           time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
           reasoning_content: content[1],
           content: content[0],

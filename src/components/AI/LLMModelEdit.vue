@@ -7,6 +7,7 @@ import { openai } from '@/composables/useModel/openai'
 import type { OpenaiLLMConf } from '@/composables/useModel/openai'
 import { jsonClone } from '@/utils/deepmerge'
 import { logger } from '@/utils/logger'
+import { redactSensitive } from '@/utils/safeLog'
 
 import LLMForm from './LLMForm.vue'
 
@@ -106,7 +107,11 @@ async function test() {
     })
     testOut.value = ''
     for await (const part of result.fullStream) {
-      span.info('TestResStream', part)
+      span.info('TestResStream', {
+        type: part.type,
+        textLength: 'text' in part && typeof part.text === 'string' ? part.text.length : undefined,
+        error: 'error' in part ? redactSensitive(part.error) : undefined,
+      })
       if (part.type === 'reasoning-start') {
         testOut.value += '<思考过程>'
       } else if (part.type === 'reasoning-end') {
